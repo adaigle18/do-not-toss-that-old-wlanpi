@@ -481,7 +481,7 @@ function wfRow(sweep){const c=$("wf"),g=c.getContext("2d");g.drawImage(c,0,1);co
 function setRange(r){R=r;occ=[];const c=$("wf");if(r&&c.width!=r.samples){c.width=r.samples;c.height=240}}
 async function poll(){let s;try{s=await api("/api/spectrum?since="+seq)}catch(e){return}
  if(s.seq<seq)seq=0;if(s.range&&(!R||R.id!=s.range.id||R.samples!=s.range.samples)){setRange(s.range);$("wf").getContext("2d").clearRect(0,0,$("wf").width,$("wf").height)}
- if(s.sweeps.length){s.sweeps.forEach(wfRow);occ=occ.concat(s.sweeps).slice(-OCC_N);drawOcc();cur=s.sweeps[s.sweeps.length-1];seq=s.seq;const n=Date.now();rate.push([n,s.sweeps.length]);rate=rate.filter(a=>n-a[0]<10000)}
+ if(s.sweeps.length){s.sweeps.forEach(wfRow);occ=occ.concat(s.sweeps).slice(-OCC_N);drawOcc();cur=s.sweeps[s.sweeps.length-1];const n=Date.now();if(seq)rate.push([n,s.sweeps.length]);seq=s.seq;rate=rate.filter(a=>n-a[0]<10000)}
  hold=s.maxhold;$("pill").textContent=s.recording?L.recording:s.running?L.on:L.off;$("pill").className="pill"+(s.recording?" rec":s.running?" on":"");
  $("start").disabled=s.running;$("stop").disabled=!s.running;$("reset").disabled=!s.running;$("rec").disabled=!s.running;$("rec").textContent=s.recording?L.recstop:L.rec;$("rec").dataset.on=s.recording?"1":"";
  const tot=rate.reduce((a,b)=>a+b[1],0);$("info").textContent=s.running?`${s.seq} ${L.sweeps} · ${(tot/10).toFixed(1)} ${L.sweep_s}`+(s.recording?` · ${s.rec_name}`:""):"";

@@ -87,6 +87,8 @@ Example prompts: *"Compare the Wi-Fi on all my sensors"*, *"Why is sensor-neo3-0
 
 ### Spectrum analyzer
 
+![Spectrum view: Wi-Spy DBx on a NEO2, 2.4 GHz](docs/img/spectrum.png)
+
 Plug a Wi-Spy DBx into the sensor and click **Spectrum** in the dashboard.
 
 ```bash
