@@ -23,6 +23,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import spectrum
+
 BASE = Path(__file__).resolve().parent
 SENSORS = BASE / "sensors.json"
 NPR = BASE / "nanopi-recycled.sh"
@@ -244,6 +246,8 @@ class H(BaseHTTPRequestHandler):
         try:
             if u.path == "/":
                 return self.send(200, PAGE.encode(), "text/html")
+            if spectrum.handle_get(self, u.path, q, "en"):
+                return
             if u.path == "/api/sensors":
                 return self.send(200, {"sensors": [{"name": n, "host": s.get("host", n), "site": s.get("site", "")}
                                                    for n, s in sensors().items()]})
@@ -265,6 +269,8 @@ class H(BaseHTTPRequestHandler):
             p = json.loads(self.rfile.read(n) or b"{}")
             if self.headers.get("Origin") not in (None, f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"):
                 return self.send(403, {"ok": False, "error": "origin refused"})
+            if u.path == "/api/spectrum":
+                return self.send(200, spectrum.command(p))
             if u.path == "/api/capture":
                 try:
                     return self.send(200, start_capture(p["sensor"], p))
@@ -312,7 +318,7 @@ pre{margin:0;max-height:260px;overflow:auto;font:12px/1.4 ui-monospace,Menlo,mon
 .err{color:var(--bad)}.wide{grid-column:1/-1}
 </style></head><body>
 <header><h1>NanoPi (recycled) <span>+</span> Orb Sensor</h1>
-<select id="sensor"></select><span class="mut" id="upd"></span>
+<select id="sensor"></select><a href="/spectre" style="color:var(--brass);text-decoration:none">Spectrum</a><span class="mut" id="upd"></span>
 <div id="pill" class="pill off">—</div></header>
 <main>
  <section class="card" id="c-link"><h2>Wi-Fi link</h2><div id="link" class="kv"></div></section>

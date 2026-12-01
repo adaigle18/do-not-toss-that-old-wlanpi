@@ -61,6 +61,8 @@ ssh-copy-id root@192.168.1.50
 | `backup-sensor.sh` | laptop | Config backup to `backups/` (mode 600, no Tailscale/Orb identity) |
 | `install-oled.sh` | sensor | Status screen: `hw` (NanoHat OLED), `web` (virtual) or `both` |
 | `prepare-sensor.sh` | sensor | Optional: least-privilege setup for a non-root SSH user |
+| `spectrum.py` | laptop | Spectrum view (`/spectre` in the dashboard): live trace, max hold, waterfall, per-channel occupancy, recording, watchdog |
+| `rfe_raw.py` | sensor | Optional: makes an RF Explorer look like a Wi-Spy to `spectrum.py` (adds 6 GHz) |
 
 ### Remote capture
 
@@ -82,6 +84,23 @@ Safety nets: the script refuses to start if the sensor has no other wired link (
 Targets are validated, commands run over SSH with `BatchMode`, and nothing is installed on the sensor. `install-mac.sh` prints the snippet to add to `claude_desktop_config.json`.
 
 Example prompts: *"Compare the Wi-Fi on all my sensors"*, *"Why is sensor-neo3-01 slow? Check the link, then run iperf3 to 100.64.0.5"*.
+
+### Spectrum analyzer
+
+Plug a Wi-Spy DBx into the sensor and click **Spectrum** in the dashboard.
+
+```bash
+ssh root@192.168.1.50 'apt install -y spectools && spectool_raw -l'   # on the sensor: check the Wi-Spy is seen
+./dashboard.sh                                                        # then http://127.0.0.1:8787/spectre
+```
+
+- Sources: a Wi-Spy on any sensor in `sensors.json` (over SSH), or on the laptop itself if `spectool_raw` is installed there.
+- Live trace, max hold and waterfall, 2.4 and 5 GHz (Wi-Spy DBx).
+- **Per-channel occupancy**: share of time each channel's energy is above the noise floor + 10 dB, with the busiest point and a "narrowband?" hint. It is energy detection, so it does not separate Wi-Fi from non-Wi-Fi.
+- **Record** sweeps to `captures/` (CSV, gzip) and **Watchdog**: flags anything that rises above the 90th-percentile baseline by more than the margin, keeps running with the page closed, and logs to CSV.
+- **RF Explorer (optional)**: copy `rfe_raw.py` to `/usr/local/bin/rfe_raw` on the sensor (`apt install python3-serial`). It shows up as a second source and adds 6 GHz ranges. Less sensitive than the Wi-Spy to weak or bursty Wi-Fi.
+
+The NEO2 has a single USB port: it runs the Wi-Fi adapter **or** the Wi-Spy, not both (a powered hub may help, but not every hub works). One capture at a time per sensor.
 
 ### Virtual OLED
 
