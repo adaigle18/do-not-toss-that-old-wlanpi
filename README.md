@@ -132,13 +132,14 @@ The same 128×64 frames the NanoHat displays, served as PNG on the sensor (port 
 ## More
 
 - [docs/adapters.md](docs/adapters.md): tested USB Wi-Fi adapters
+- [docs/hardware-neo2.md](docs/hardware-neo2.md): NEO2 hardware inventory (SoC, RAM, storage, USB, Wi-Fi, OLED) and its constraints
 - [docs/gotchas.md](docs/gotchas.md): everything that bit me, so it doesn't bite you
 
 ## Credits
 
 Built on the shoulders of the [WLAN Pi](https://www.wlanpi.com) project and community, [Armbian](https://www.armbian.com), [Orb](https://orb.net), [Tailscale](https://tailscale.com), [luma.oled](https://github.com/rm-hull/luma.oled) and the [Model Context Protocol](https://modelcontextprotocol.io). Not affiliated with any of them.
 
-Submitted as a talk proposal for #WLPC Phoenix 2027: *"Do Not Toss That Old WLAN Pi!"* (community vote Nov 15–30, 2026).
+Presented at #WLPC Phoenix 2027 (February 16–18, 2027): *"Recycling the Original WLAN Pi: Orb Sensor, Frame Capture and Spectrum Analyzer"*.
 
 ## License
 
