@@ -15,3 +15,8 @@ dashboard.log
 
 # OS
 .DS_Store
+
+# ESP-IDF build output
+esp32c5/*/build/
+esp32c5/*/sdkconfig
+esp32c5/*/sdkconfig.old
