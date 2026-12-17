@@ -8,6 +8,7 @@ backups/
 
 # Python / runtime
 .venv/
+.venv-esp/
 __pycache__/
 *.pyc
 dashboard.log
