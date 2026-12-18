@@ -104,6 +104,44 @@ ssh root@192.168.1.50 'apt install -y spectools && spectool_raw -l'   # on the s
 
 The NEO2 has a single USB port: it runs the Wi-Fi adapter **or** the Wi-Spy, not both (a powered hub may help, but not every hub works). One capture at a time per sensor.
 
+### ESP32-C5 scan and capture
+
+With no Wi-Fi adapter plugged in, the dashboard can **scan** and **capture** with an ESP32-C5 board on the sensor's USB port instead. The board does the radio work; the sensor only relays its serial port over SSH, and Orb keeps measuring over Ethernet.
+
+| | Firmware | What it does |
+|---|---|---|
+| [`esp32c5/sensor`](esp32c5/sensor) | ESP-IDF, this repo | Scans 2.4 + 5 GHz every 10 s by default; on a `CAPTURE` command at boot, streams a pcap (radiotap: channel, signal, noise) from promiscuous mode |
+| [`esp32c5/wifi-scan`](esp32c5/wifi-scan) | ESP-IDF example | Scan only (same output); kept as the minimal starting point |
+
+**Build and flash** (on the laptop, [ESP-IDF](https://docs.espressif.com/projects/esp-idf/) v6.1 or later):
+
+```bash
+cd esp32c5/sensor
+idf.py set-target esp32c5 && idf.py build
+# back up the board first if it runs other firmware:
+esptool --chip esp32c5 -p PORT read-flash 0 ALL backup.bin
+idf.py -p PORT flash          # PORT: /dev/cu.usbmodem… on macOS
+```
+
+To flash from the sensor instead (nothing is compiled there), copy `build/esp32c5_sensor.bin` with `scp` and run `esptool --chip esp32c5 -p /dev/ttyACM0 write-flash 0x10000 esp32c5_sensor.bin` (esptool is pure Python: `pip install esptool` in a venv). Restore a backup with `esptool write-flash 0x0 backup.bin`.
+
+**Tested on** a NanoPi NEO2 and a NanoPi NEO3 (Armbian 26.11 trixie), December 2026. Both work the same way; the NEO3 has far more headroom (2 GB of RAM against 512 MB) and took the board without a hiccup, so it is the safer pick for a demo.
+
+**In the dashboard**, once the board is on the sensor's USB port:
+
+- **Scan** reads one round from the board (about 15 s) and shows `source: ESP32-C5 …` under the list. Click a row to set the capture channel.
+- The capture button becomes **Capture with ESP32-C5**: live Wireshark or a `.pcap` file in `captures/`. **■ Stop capture** (or the duration, or closing Wireshark) ends it.
+- The helpers ([`esp32c5/host`](esp32c5/host)) are sent over SSH on each use and run with the sensor's Python standard library: nothing is installed. They never write the board's flash and refuse a serial port another program holds.
+
+Limits:
+
+- **20 MHz on the primary channel**, 2.4 and 5 GHz only (no 6 GHz). Wider settings are ignored and logged.
+- **Frame-type filter only** (management, control, data). Narrow down further with a Wireshark display filter.
+- **Frames are dropped under load**: the ESP32-C5's built-in USB port is full-speed only (12 Mb/s), on any host. In our tests roughly half the beacons of the strongest AP made it through, on the NEO2's USB 2.0 port and on the NEO3's USB 3.0 port alike. Good for demos and for following a connection, not a complete capture. Use a monitor-mode adapter for that.
+- **Same single-USB-port rule**: the ESP32-C5 replaces the Wi-Fi adapter, so Orb falls back to Ethernet meanwhile.
+- **Power**: the NEO2 rebooted twice right after an ESP32-C5 was plugged in (the NEO3 did not). Use a solid 5 V supply and plug or unplug USB boards with the sensor powered off.
+- Opening the port resets the board, so scan and capture each start fresh. The board's own timestamps are rewritten to wall-clock time on the sensor.
+
 ### Virtual OLED
 
 ![Virtual OLED](docs/img/virtual-oled.png)
