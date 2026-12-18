@@ -44,6 +44,9 @@
 #define SCAN_PERIOD_MS   10000
 #define RING_SIZE        (64 * 1024)
 #define LINKTYPE_RADIOTAP 127
+/* On the ESP32-C5, rx_ctrl.dump_len counts 8 bytes of driver data after the frame
+ * (checked on ACK/RTS/CTS and beacons, ESP-IDF v6.1.1). The FCS is not delivered. */
+#define RX_TRAILER_LEN   8
 
 /* ---- pcap structures (little-endian, as the ESP32-C5) ------------------- */
 typedef struct __attribute__((packed)) {
@@ -137,8 +140,11 @@ static void rx_cb(void *buf, wifi_promiscuous_pkt_type_t type)
     }
     const wifi_promiscuous_pkt_t *pkt = buf;
     const wifi_pkt_rx_ctrl_t *rx = &pkt->rx_ctrl;
-    uint32_t frame_len = rx->dump_len;                    /* MPDU without FCS */
-    if (frame_len == 0 || frame_len > 2346) {
+    if (rx->dump_len < RX_TRAILER_LEN + 10) {             /* shortest frame: ACK/CTS, 10 bytes */
+        return;
+    }
+    uint32_t frame_len = rx->dump_len - RX_TRAILER_LEN;   /* MPDU without FCS */
+    if (frame_len > 2346) {
         return;
     }
     uint32_t keep = frame_len < snaplen ? frame_len : snaplen;
