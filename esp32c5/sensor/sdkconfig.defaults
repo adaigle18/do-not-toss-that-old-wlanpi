@@ -1,0 +1,9 @@
+# Console on the USB-Serial/JTAG port only (the one the NEO2 sees as /dev/ttyACM0),
+# so nothing else writes into the binary pcap stream.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+# Quieter boot: fewer log lines before the READY prompt.
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
+CONFIG_LOG_DEFAULT_LEVEL_WARN=y
+# More RX buffers for promiscuous mode.
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=64

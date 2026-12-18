@@ -91,8 +91,8 @@ def sources() -> list[dict]:
     """Where to look for a device: this machine if spectools is installed, then each sensor (Wi-Spy and RF Explorer)."""
     found = [{"id": LOCAL, "name": "Wi-Spy · local"}] if shutil.which("spectool_raw") else []
     for n, c in _sensors().items():
-        found += [{"id": n, "name": f"Wi-Spy · {n} · {c.get('host', n)}"},
-                  {"id": n + RFE, "name": f"RF Explorer · {n} · {c.get('host', n)}"}]
+        found += [{"id": n, "name": f"Wi-Spy · {n}"},
+                  {"id": n + RFE, "name": f"RF Explorer · {n}"}]
     return found
 
 

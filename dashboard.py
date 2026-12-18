@@ -28,6 +28,9 @@ import spectrum
 BASE = Path(__file__).resolve().parent
 SENSORS = BASE / "sensors.json"
 NPR = BASE / "nanopi-recycled.sh"
+ESP_SCAN = BASE / "esp32c5" / "host" / "esp_scan.py"
+ESP_CAPTURE = BASE / "esp32c5" / "host" / "esp_capture.py"
+WIRESHARK = os.environ.get("WIRESHARK", "/Applications/Wireshark.app/Contents/MacOS/Wireshark")
 CAPTURES = BASE / "captures"
 PORT = int(os.environ.get("DASH_PORT", "8787"))
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "-o", "LogLevel=ERROR",
@@ -70,6 +73,16 @@ def ssh(dest, cmd, timeout=15):
         return 124, "", "timed out"
 
 
+def ssh_script(dest, script, args="", timeout=60):
+    """Run a local Python script on the sensor (sent on stdin, nothing is installed there)."""
+    try:
+        p = subprocess.run(["ssh", *SSH_OPTS, dest, f"python3 - {args}"], input=script,
+                           capture_output=True, text=True, timeout=timeout)
+        return p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired:
+        return 124, "", "timed out"
+
+
 def log(name, line):
     entry = time.strftime("%H:%M:%S ") + line.rstrip()
     with lock:
@@ -100,6 +113,8 @@ echo "temp=$(( $(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo 0
 echo "load=$(cut -d' ' -f1 /proc/loadavg)"
 echo "uptime=$(uptime -p | sed 's/^up //')"
 echo "host=$(hostname)"
+echo "iface=$([ -d /sys/class/net/$IF ] && echo present || echo absent)"
+echo "esp=$(for t in /sys/class/tty/ttyACM*; do d=$(readlink -f $t/device/..); [ "$(cat $d/idVendor 2>/dev/null)" = 303a ] && cat $d/serial; done 2>/dev/null | paste -sd, -)"
 """
 
 
@@ -143,6 +158,9 @@ def _status(name):
 
 def scan(name):
     dest, iface, _ = target(name)
+    rc, out, _ = ssh(dest, f"[ -d /sys/class/net/{iface} ] && echo present || echo absent")
+    if out.strip() == "absent":
+        return scan_esp(name, dest)
     rc, out, err = ssh(dest, f"iw dev {iface} scan 2>&1 || sudo -n iw dev {iface} scan 2>&1", timeout=40)
     aps, cur = [], None
     for line in out.splitlines():
@@ -177,7 +195,35 @@ def scan(name):
     aps.sort(key=lambda a: a["signal"], reverse=True)
     if not aps:
         return {"ok": False, "error": "no AP found (adapter in capture mode? or scan refused)", "raw": out[-300:]}
-    return {"ok": True, "aps": aps[:40]}
+    return {"ok": True, "aps": aps[:40], "source": iface}
+
+
+def ch_to_freq(band, ch):
+    if band == "2.4":
+        return 2484 if ch == 14 else 2407 + 5 * ch
+    return 5000 + 5 * ch
+
+
+def scan_esp(name, dest):
+    """Scan with an ESP32-C5 running esp32c5/wifi-scan (when no Wi-Fi adapter is plugged in)."""
+    try:
+        script = ESP_SCAN.read_text(encoding="utf-8")
+    except OSError:
+        return {"ok": False, "error": f"missing {ESP_SCAN.relative_to(BASE)}"}
+    log(name, "Scan with the ESP32-C5 (no Wi-Fi adapter)")
+    rc, out, err = ssh_script(dest, script, "45", timeout=75)
+    try:
+        r = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {"ok": False, "error": (err or out).strip()[-300:] or f"ESP32-C5 scan failed (code {rc})"}
+    if not r.get("ok"):
+        return {"ok": False, "error": "ESP32-C5: " + r.get("error", "scan failed")}
+    aps = r["aps"]
+    for a in aps:
+        a["freq"] = ch_to_freq(a["band"], a["ch"])
+    aps.sort(key=lambda a: a["signal"], reverse=True)
+    log(name, f"ESP32-C5 {r.get('board', '')}: {len(aps)} BSS (round {r.get('round')})")
+    return {"ok": True, "aps": aps[:40], "source": f"ESP32-C5 {r.get('board', '')}".strip()}
 
 
 def start_capture(name, p):
@@ -190,6 +236,9 @@ def start_capture(name, p):
         old = procs.get(name)
         if old and old.poll() is None:
             raise ValueError("a capture is already running on this sensor")
+    rc, out, _ = ssh(dest, f"[ -d /sys/class/net/{iface} ] && echo present || echo absent")
+    if out.strip() == "absent":
+        return start_capture_esp(name, dest, band, ch, width, p)
     args = ["/bin/bash", str(NPR), "capture", dest, "-b", band, "-c", str(ch), "-w", str(width), "-i", iface]
     if p.get("filter"):
         args += ["-f", str(p["filter"])[:200]]
@@ -217,7 +266,71 @@ def start_capture(name, p):
     return {"ok": True}
 
 
+# Wireshark capture filter (from the UI) -> ESP32-C5 frame types (m/c/d)
+ESP_FILTERS = {"": "mcd", "type ctl": "c", "type data": "d"}
+
+
+def start_capture_esp(name, dest, band, ch, width, p):
+    """Capture with an ESP32-C5 (esp32c5/sensor firmware): Orb and wlan0 are not touched."""
+    if band == "6":
+        raise ValueError("the ESP32-C5 captures 2.4 and 5 GHz only")
+    if (band == "2.4") != (ch <= 14):
+        raise ValueError("channel does not match the band")
+    filt = str(p.get("filter") or "")
+    types = ESP_FILTERS.get(filt, "md" if "888e" in filt else "m")
+    snap = 256 if p.get("snap") else 2346
+    dur = int(p.get("duration", 0) or 0)
+    if width != 20:
+        log(name, f"ESP32-C5 captures 20 MHz only (primary channel {ch}); width {width} ignored")
+    if filt and types == "m":
+        log(name, "ESP32-C5 keeps all management frames; use a Wireshark display filter to narrow down")
+    script = open(ESP_CAPTURE, "rb")
+    ssh_args = ["ssh", *SSH_OPTS, dest, f"python3 - {ch} {snap} {types} {dur}"]
+    if p.get("to_file"):
+        CAPTURES.mkdir(exist_ok=True)
+        fname = CAPTURES / f"{name}_esp32c5_{band}GHz_ch{ch}_{time.strftime('%Y%m%d-%H%M%S')}.pcap"
+        sink, viewer = open(fname, "wb"), None
+        log(name, f"Saving to: {fname}")
+    else:
+        fname = None
+    if fname is None:
+        if not os.access(WIRESHARK, os.X_OK):
+            raise ValueError(f"Wireshark not found ({WIRESHARK})")
+        viewer = subprocess.Popen([WIRESHARK, "-k", "-i", "-"], stdin=subprocess.PIPE,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        sink = viewer.stdin
+    log(name, f"$ ESP32-C5 capture: channel {ch}, frames {types}, snaplen {snap}" + (f", {dur} s" if dur else ""))
+    proc = subprocess.Popen(ssh_args, stdin=script, stdout=sink, stderr=subprocess.PIPE, text=True,
+                            start_new_session=True)
+    script.close()
+    sink.close()                                  # the children hold their own copies
+    with lock:
+        procs[name] = proc
+    status_cache.pop(name, None)
+
+    def pump():
+        for line in proc.stderr:
+            log(name, line)
+        log(name, f"— capture process ended (code {proc.wait()})")
+        if fname is not None and fname.exists() and fname.stat().st_size == 0:
+            fname.unlink()                          # nothing captured: no empty file
+            log(name, "No frames: empty file removed")
+    threading.Thread(target=pump, daemon=True).start()
+    return {"ok": True}
+
+
 def mode_orb(name):
+    with lock:
+        p = procs.get(name)
+    if p and p.poll() is None and p.args[0] == "ssh":       # ESP32-C5 capture: just stop it
+        log(name, "↺ Stop the ESP32-C5 capture")
+        p.terminate()
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        status_cache.pop(name, None)
+        return {"ok": True}
     status_cache.pop(name, None)
     dest, iface, _ = target(name)
     log(name, "↺ Back to Orb mode requested")
@@ -339,7 +452,8 @@ pre{margin:0;max-height:260px;overflow:auto;font:12px/1.4 ui-monospace,Menlo,mon
    <label><input type="checkbox" id="snap"> Headers only</label></div>
   <div class="row"><label>Output <select id="out"><option value="ws">Live Wireshark</option><option value="file">.pcap file</option></select></label>
    <label>Duration <input id="dur" type="number" min="0" value="0" style="width:70px"> s</label>
-   <button class="go" id="cap">Capture mode ▶</button></div>
+   <button class="go" id="cap">Capture mode ▶</button>
+   <button class="orbbtn" id="stop" style="display:none">■ Stop capture</button></div>
   <div id="msg" class="mut"></div></section>
  <section class="card" id="c-aps"><h2>Nearby APs <button id="scan" style="float:right;padding:3px 10px">Scan</button></h2>
   <div class="mut" id="scanmsg">Click "Scan" (in Orb mode), then a row to set the capture channel.</div>
@@ -351,27 +465,28 @@ const $=id=>document.getElementById(id);let S="",OLED="",TOUCHED=false;
 setInterval(()=>{if(OLED&&!document.hidden)$("oledimg").src=OLED+"/screen.png?"+Date.now()},1500);
 const api=(p,b)=>fetch(p,b?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}:{}).then(r=>r.json());
 function kv(el,rows){el.innerHTML=rows.map(([k,v])=>`<div>${k}</div><div>${v??"—"}</div>`).join("")}
-async function load(){const r=await api("/api/sensors");$("sensor").innerHTML=r.sensors.map(s=>`<option value="${s.name}">${s.name} · ${s.host}</option>`).join("");
+async function load(){const r=await api("/api/sensors");$("sensor").innerHTML=r.sensors.map(s=>`<option value="${s.name}">${s.name}${s.site?" · "+s.site:""}</option>`).join("");
  let saved="";try{saved=localStorage.getItem("npr.sensor")||""}catch(e){}
  if(saved&&r.sensors.some(s=>s.name===saved))$("sensor").value=saved;S=$("sensor").value;refresh();}
 async function refresh(){if(!S)return;const d=await api("/api/status?sensor="+encodeURIComponent(S));
  $("upd").textContent="updated "+new Date().toLocaleTimeString();
  if(!d.ok){$("pill").className="pill off";$("pill").textContent="UNREACHABLE";kv($("link"),[["Error",`<span class=err>${d.error}</span>`]]);return;}
- const cap=d.mode==="monitor";
+ const noad=d.iface==="absent",cap=d.mode==="monitor"||(noad&&d.local_capture);
  if(!cap&&!TOUCHED&&d.freq){const f=+d.freq;$("band").value=f<3000?"2.4":f<5925?"5":"6";$("ch").value=d.chan;}$("pill").className="pill "+(cap?"cap":"orb");$("pill").textContent=cap?"CAPTURE MODE":"ORB MODE";
- $("cap").disabled=cap;
- kv($("link"),cap?[["Mode","monitor"],["Channel",`${d.chan} · ${d.freq} MHz · ${d.width} MHz`],["Since",d.capture||"—"],["Orb","measuring over Ethernet"]]:
+ $("cap").disabled=cap;$("stop").style.display=cap?"":"none";$("cap").textContent=noad?"Capture with ESP32-C5 ▶":"Capture mode ▶";
+ kv($("link"),noad?[["Wi-Fi adapter",'<span class=err>not plugged in</span>'],["ESP32-C5",(d.esp||"—")+(d.local_capture?" · capturing":"")],["Orb","measuring over Ethernet"]]:cap?[["Mode","monitor"],["Channel",`${d.chan} · ${d.freq} MHz · ${d.width} MHz`],["Since",d.capture||"—"],["Orb","measuring over Ethernet"]]:
   [["SSID",`<span class=big>${d.ssid||"—"}</span>`],["BSSID",d.bssid],["Channel",`${d.chan} · ${d.freq} MHz · ${d.width} MHz`],["RSSI",d.signal?d.signal+" dBm":"—"],["RX",d.rx],["TX",d.tx],["IP Wi-Fi",d.ip]]);
- kv($("sys"),[["Host",d.host],["Orb",d.orb],["Wi-Fi client",d.client],["Screen",d.oled],["CPU temp",d.temp+" °C"],["Load",d.load],["Uptime",d.uptime]]);
+ kv($("sys"),[["Host",d.host],["Orb",d.orb],["Wi-Fi client",d.client],["Screen",d.oled],["CPU temp",d.temp+" °C"],["Load",d.load],["Uptime",d.uptime],["ESP32-C5",d.esp||"—"]]);
  OLED=d.oled_url||"";$("oledimg").style.display=OLED?"":"none";$("nooled").style.display=OLED?"none":"";
  const l=await api("/api/log?sensor="+encodeURIComponent(S));$("log").textContent=l.lines.join("\n");$("log").scrollTop=1e6;}
 $("sensor").onchange=()=>{S=$("sensor").value;TOUCHED=false;try{localStorage.setItem("npr.sensor",S)}catch(e){};OLED="";$("oledimg").style.display="none";refresh()};
+$("stop").onclick=async()=>{$("msg").textContent="Stopping the capture…";const r=await api("/api/orb",{sensor:S});$("msg").textContent=r.ok?"Capture stopped.":"Failed: "+(r.error||"see the log");refresh();};
 $("orb").onclick=async()=>{$("msg").textContent="Back to Orb mode…";const r=await api("/api/orb",{sensor:S});$("msg").textContent=r.ok?"Orb mode restored.":"Failed: "+(r.error||"see the log");refresh();};
 $("cap").onclick=async()=>{$("msg").textContent="Starting capture…";
  const r=await api("/api/capture",{sensor:S,band:$("band").value,ch:+$("ch").value,width:+$("width").value,filter:$("filter").value,snap:$("snap").checked,to_file:$("out").value==="file",duration:+$("dur").value});
  $("msg").innerHTML=r.ok?"Capture started — Wireshark is opening (or file in captures/).":`<span class=err>${r.error}</span>`;setTimeout(refresh,4000);};
-$("scan").onclick=async()=>{$("scanmsg").textContent="Scanning (10 to 20 s)…";$("aps").innerHTML="";const r=await api("/api/scan?sensor="+encodeURIComponent(S));
- if(!r.ok){$("scanmsg").innerHTML=`<span class=err>${r.error}</span>`;return;}$("scanmsg").textContent=r.aps.length+" BSS";
+$("scan").onclick=async()=>{$("scanmsg").textContent="Scanning (10 to 20 s, up to 45 s with an ESP32-C5)…";$("aps").innerHTML="";const r=await api("/api/scan?sensor="+encodeURIComponent(S));
+ if(!r.ok){$("scanmsg").innerHTML=`<span class=err>${r.error}</span>`;return;}$("scanmsg").textContent=r.aps.length+" BSS · source: "+(r.source||"?");
  $("aps").innerHTML="<tr><th>SSID</th><th>Band</th><th>Channel</th><th>RSSI</th><th>BSSID</th></tr>"+r.aps.map(a=>{const c=a.band==="6"?"b6":a.band==="5"?"b5":"b24";
   return `<tr class="ap" data-b="${a.band}" data-c="${a.ch}"><td>${a.ssid?a.ssid.replace(/</g,"&lt;"):"<i class=mut>hidden</i>"}</td><td class="${c}">${a.band} GHz</td><td>${a.ch}</td><td>${a.signal}</td><td class=mut>${a.bssid}</td></tr>`}).join("");
  document.querySelectorAll("tr.ap").forEach(tr=>tr.onclick=()=>{TOUCHED=true;$("band").value=tr.dataset.b;$("ch").value=tr.dataset.c;$("msg").textContent=`Set to ${tr.dataset.b} GHz, channel ${tr.dataset.c}.`});};
