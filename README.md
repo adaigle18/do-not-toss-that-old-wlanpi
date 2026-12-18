@@ -177,7 +177,7 @@ The same 128×64 frames the NanoHat displays, served as PNG on the sensor (port 
 
 Built on the shoulders of the [WLAN Pi](https://www.wlanpi.com) project and community, [Armbian](https://www.armbian.com), [Orb](https://orb.net), [Tailscale](https://tailscale.com), [luma.oled](https://github.com/rm-hull/luma.oled) and the [Model Context Protocol](https://modelcontextprotocol.io). Not affiliated with any of them.
 
-Presented at #WLPC Phoenix 2027 (February 16–18, 2027): *"Recycling the Original WLAN Pi: Orb Sensor, Frame Capture and Spectrum Analyzer"*.
+Will present at #WLPC Phoenix 2027 (February 16–18, 2027): *"Recycling the Original WLAN Pi: Orb Sensor, Frame Capture and Spectrum Analyzer"*.
 
 ## License
 
